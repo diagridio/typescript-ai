@@ -33,7 +33,11 @@ import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, resolve, join } from 'node:path';
 
 const REPO_ROOT = process.cwd();
-const ROOTS = ['packages/core/src', 'packages/mastra/src'];
+const ROOTS = [
+  'packages/core/src',
+  'packages/mastra/src',
+  'packages/vercel-ai/src',
+];
 const SOURCE = /\.(ts|mts|cts)$/;
 
 /** A relative path inside a comment: `./x.ts`, `../a/b.md`. */

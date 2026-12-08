@@ -42,6 +42,7 @@
     "@opentelemetry/semantic-conventions": "1.43.0",
     "@types/express": "5.0.6",
     "@types/node": "26.6.5",
+    "ai": "7.1.1",
     "@vitest/coverage-v8": "4.1.10",
     "eslint": "10.9.1",
     "eslint-config-prettier": "10.1.8",
@@ -66,7 +67,8 @@
     "packages/core is not resolvable from tests/, so the guard needs its own",
     "packages/core. @mastra/core is here for the same reason:",
     "tests/mastra/mapper-real-agent.test.ts maps a genuine Mastra Agent, which is",
-    "the only way to catch config that the class keeps private (see that file)."
+    "the only way to catch config that the class keeps private (see that file).",
+    "ai is here for tests/vercel-ai/*, which run the real generateText against a mock model."
   ],
   "lint-staged": {
     "*.{ts,tsx,mts,cts}": [
