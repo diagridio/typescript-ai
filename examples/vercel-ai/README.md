@@ -31,7 +31,7 @@ diagrid dev run --app-id vercel-simple -- pnpm simple
 Run it twice. Clear the state file first.
 
 ```bash
-rm -f "${TMPDIR:-/tmp}/diagrid-vercel-ai-crash-state.json"
+rm -f .crash-state.json
 diagrid dev run --app-id vercel-crash -- pnpm crash-recovery
 diagrid dev run --app-id vercel-crash -- pnpm crash-recovery
 ```

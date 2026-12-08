@@ -7,12 +7,12 @@
  * Run it twice, on either path. Clear the state file first so run 1 starts clean.
  *
  * Local Dapr:
- *   rm -f "${TMPDIR:-/tmp}/diagrid-vercel-ai-crash-state.json"
+ *   rm -f .crash-state.json
  *   dapr run --app-id vercel-crash --resources-path ./resources -- pnpm crash-recovery
  *   dapr run --app-id vercel-crash --resources-path ./resources -- pnpm crash-recovery
  *
  * Diagrid Catalyst:
- *   rm -f "${TMPDIR:-/tmp}/diagrid-vercel-ai-crash-state.json"
+ *   rm -f .crash-state.json
  *   diagrid dev run --app-id vercel-crash -- pnpm crash-recovery
  *   diagrid dev run --app-id vercel-crash -- pnpm crash-recovery
  *
@@ -39,7 +39,6 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -53,7 +52,9 @@ import { describeExampleModel, resolveExampleModel } from './model';
 import { describeSidecar, requireSidecar } from './sidecar';
 import { resolveStateStore, resolveStoreName } from './store';
 
-const STATE_FILE = join(tmpdir(), 'diagrid-vercel-ai-crash-state.json');
+// Kept in the working directory, not the shared OS temp dir, so another user
+// cannot pre-create or read it.
+const STATE_FILE = join(process.cwd(), '.crash-state.json');
 const THREAD_ID = 'crash-recovery-demo';
 /** Crash during this model call. 2 = after the first model call and the tool. */
 const CRASH_ON_MODEL_CALL = 2;
