@@ -26,6 +26,7 @@ const alias = {
   ),
   '@diagrid/agent-core': resolve('./packages/core/src/index.ts'),
   '@diagrid/agent-mastra': resolve('./packages/mastra/src/index.ts'),
+  '@diagrid/agent-vercel-ai': resolve('./packages/vercel-ai/src/index.ts'),
   '@diagrid/n8n': resolve('./packages/n8n/src/index.ts'),
 };
 

@@ -1,0 +1,68 @@
+{
+  "name": "@diagrid/agent-vercel-ai",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Durable execution of Vercel AI SDK agents on Dapr Workflows",
+  "keywords": [
+    "dapr",
+    "workflow",
+    "durable",
+    "vercel-ai-sdk",
+    "ai",
+    "agents",
+    "diagrid"
+  ],
+  "homepage": "https://github.com/diagridio/typescript-ai/tree/main/packages/vercel-ai#readme",
+  "bugs": "https://github.com/diagridio/typescript-ai/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/diagridio/typescript-ai.git",
+    "directory": "packages/vercel-ai"
+  },
+  "license": "BUSL-1.1",
+  "author": "Diagrid Inc.",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsup",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@diagrid/agent-core": "workspace:*"
+  },
+  "peerDependencies": {
+    "ai": ">=6.0.0 <8"
+  },
+  "devDependencies": {
+    "ai": "7.1.1",
+    "tsup": "8.5.1",
+    "typescript": "6.0.3"
+  }
+}

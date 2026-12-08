@@ -70,3 +70,25 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-patch"]
+
+  # npm — @diagrid/agent-vercel-ai, and its examples, which are type-checked in
+  # CI and so give the earliest warning of an AI SDK API change.
+  - package-ecosystem: "npm"
+    directory: "/packages/vercel-ai"
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-patch"]
+
+  - package-ecosystem: "npm"
+    directory: "/examples/vercel-ai"
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-patch"]

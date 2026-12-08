@@ -72,6 +72,16 @@ const ARTIFACTS: readonly Artifact[] = [
       'VERSION',
     ],
   },
+  {
+    pkg: 'vercel-ai',
+    expected: [
+      'DaprWorkflowAgentRunner',
+      'VercelAiAgentMapper',
+      'agentWorkflow',
+      'createModelInvoker',
+      'VERSION',
+    ],
+  },
 ];
 
 const distFile = (pkg: string, file: string) =>
