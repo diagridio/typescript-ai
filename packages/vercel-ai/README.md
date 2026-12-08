@@ -14,19 +14,19 @@ workflow. It is verified by unit tests that drive the real `generateText`
 against a mock model and replay a crashed turn; the live-sidecar check is
 `examples/vercel-ai/crash-recovery.ts`.
 
-| Area                                 | State                                               |
-| ------------------------------------ | --------------------------------------------------- |
-| Runner lifecycle and workflow naming | works                                               |
-| Durable agent loop                   | works: model call, then tool activities, repeat     |
-| Model bridge                         | works: one `generateText` step per iteration        |
-| Tool bridge                          | works: one checkpointed activity per tool call      |
-| Crash recovery                       | works: completed steps are replayed, not re-run     |
-| `ToolLoopAgent` as input             | works: its settings are read back                   |
-| Registry metadata (`getMetadata()`)  | built, but nothing publishes it yet                 |
-| Streaming (`streamText`)             | not supported: a turn returns when it is complete   |
-| AI SDK 6                             | not tested: peer range is `>=6 <8`, tested on 7.1.1 |
-| Tool `context` and approval flows    | not supported: tools run with an empty context      |
-| Durable-execution provider interface | does not exist in the AI SDK; see below             |
+| Area                                 | State                                             |
+| ------------------------------------ | ------------------------------------------------- |
+| Runner lifecycle and workflow naming | works                                             |
+| Durable agent loop                   | works: model call, then tool activities, repeat   |
+| Model bridge                         | works: one `generateText` step per iteration      |
+| Tool bridge                          | works: one checkpointed activity per tool call    |
+| Crash recovery                       | works: completed steps are replayed, not re-run   |
+| `ToolLoopAgent` as input             | works: its settings are read back                 |
+| Registry metadata (`getMetadata()`)  | built, but nothing publishes it yet               |
+| Streaming (`streamText`)             | not supported: a turn returns when it is complete |
+| AI SDK 6 and 7.0                     | not supported: peer range is `>=7.1.1 <8`         |
+| Tool `context` and approval flows    | not supported: tools run with an empty context    |
+| Durable-execution provider interface | does not exist in the AI SDK; see below           |
 
 ## How it relates to the AI SDK
 
@@ -59,7 +59,8 @@ pnpm add @diagrid/agent-vercel-ai ai
 `ai` is a **peer** dependency: your application owns its version.
 
 - Node.js 22.13 or later
-- `ai` 7 (6 is not tested)
+- `ai` 7.1.1 or later. Earlier releases lack the `ToolLoopAgent.settings`
+  getter, and AI SDK 6 does not export the `Instructions` type.
 
 ## Usage
 

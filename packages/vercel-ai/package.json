@@ -58,7 +58,7 @@
     "@diagrid/agent-core": "workspace:*"
   },
   "peerDependencies": {
-    "ai": ">=6.0.0 <8"
+    "ai": ">=7.1.1 <8"
   },
   "devDependencies": {
     "ai": "7.1.1",

@@ -11,7 +11,7 @@
  * anything.
  */
 
-import { generateText, jsonSchema, stepCountIs, tool } from 'ai';
+import { generateText, jsonSchema, stepCountIs, tool, ToolLoopAgent } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -133,6 +133,18 @@ describe('createModelInvoker', () => {
     const output = await createModelInvoker({ settings })(INPUT);
 
     expect(output.message.content).toBe('ok');
+  });
+
+  it('reads the settings back out of a real ToolLoopAgent', async () => {
+    const model = scriptedModel([{ toolCalls: [CALL] }]);
+    const agent = new ToolLoopAgent({
+      model,
+      instructions: 'You look up orders.',
+      tools: { lookupOrder: countingTool({ runs: 0 }) },
+    });
+    const output = await createModelInvoker(agent)(INPUT);
+
+    expect(output.message.toolCalls?.[0]?.name).toBe('lookupOrder');
   });
 
   it('fails when the agent has no model', () => {
