@@ -953,18 +953,19 @@ describe('empty coordinates fall through to discovery', () => {
   });
 });
 
-describe('a key set holding a key type the verifier does not know', () => {
+describe('a key set that also holds a key the verifier will not use', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it('still verifies an RS256 token when the set also holds an ML-DSA key', async () => {
     // Issuers are expected to publish post-quantum ML-DSA keys (`kty: AKP`)
-    // next to their RSA and EC keys. A JWKS library that rejects the set at
-    // the first unknown key would fail every token, RS256 ones included. jose
-    // skips such keys today; this pins that, so an upgrade that changes it
-    // fails here rather than at a customer. The set arrives over the stubbed
-    // `fetch`, so jose's own key-set handling runs.
+    // next to their RSA and EC keys. The token's `RS256` alg (which implies
+    // `kty: RSA`) and its `kid` should rule the ML-DSA key out before anything
+    // tries to import it. This pins that jose still accepts the set as a whole
+    // and picks the RSA key, whether or not the installed jose knows `AKP`, so
+    // an upgrade that changes it fails here rather than at a customer. The set
+    // arrives over the stubbed `fetch`, so jose's own key-set handling runs.
     const { keys: rsaKeys } = await jwksBody(keys.publicKey);
     const mlDsaKey = {
       kty: 'AKP',
@@ -975,8 +976,8 @@ describe('a key set holding a key type the verifier does not know', () => {
       // arbitrary: nothing may try to use this key.
       pub: randomBytes(1312).toString('base64url'),
     };
-    // The unknown key comes first, so a library that stops at it never
-    // reaches the RSA key.
+    // The ML-DSA key comes first, so a library that rejects the set at it,
+    // or picks it, never reaches the RSA key.
     serveKeySet({ keys: [mlDsaKey, { ...rsaKeys[0], kid: 'rsa' }] });
 
     const verifier = new JwksVerifier({ issuer: ISSUER, jwksUri: JWKS_URI });
