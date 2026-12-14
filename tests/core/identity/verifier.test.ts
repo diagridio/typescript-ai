@@ -84,6 +84,25 @@ function probedUrls(spy: { mock: { calls: unknown[][] } }): string[] {
   return spy.mock.calls.map((call) => String(call[0]));
 }
 
+/**
+ * Stub `fetch` to serve `keySet` at `JWKS_URI` and refuse anything else, so
+ * jose's own remote key-set handling runs against it.
+ */
+function serveKeySet(keySet: unknown): void {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: string | URL) =>
+      String(input) === JWKS_URI
+        ? Promise.resolve({
+            status: 200,
+            ok: true,
+            json: () => Promise.resolve(keySet),
+          } as Response)
+        : Promise.reject(new Error(`unexpected fetch of ${String(input)}`))
+    )
+  );
+}
+
 /** The `process.emitWarning` type a failed JWKS warm-up carries. */
 const JWKS_WARM_FAILED_WARNING = 'DiagridIdentityJwksWarmFailed';
 
@@ -751,19 +770,7 @@ describe('buildVerifier', () => {
     // without a trailing slash — and the verifier was pinned with one. The
     // JWKS arrives over the stubbed `fetch` rather than an injected resolver,
     // so the URI the trim derived has to be the one that gets fetched too.
-    const keySet = await jwksBody(keys.publicKey);
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: string | URL) =>
-        String(input) === JWKS_URI
-          ? Promise.resolve({
-              status: 200,
-              ok: true,
-              json: () => Promise.resolve(keySet),
-            } as Response)
-          : Promise.reject(new Error(`unexpected fetch of ${String(input)}`))
-      )
-    );
+    serveKeySet(await jwksBody(keys.publicKey));
 
     const verifier = await buildVerifier({ issuer: `${ISSUER}/` });
     const token = await signToken(keys.privateKey, validClaims());
@@ -970,19 +977,7 @@ describe('a key set holding a key type the verifier does not know', () => {
     };
     // The unknown key comes first, so a library that stops at it never
     // reaches the RSA key.
-    const keySet = { keys: [mlDsaKey, { ...rsaKeys[0], kid: 'rsa' }] };
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: string | URL) =>
-        String(input) === JWKS_URI
-          ? Promise.resolve({
-              status: 200,
-              ok: true,
-              json: () => Promise.resolve(keySet),
-            } as Response)
-          : Promise.reject(new Error(`unexpected fetch of ${String(input)}`))
-      )
-    );
+    serveKeySet({ keys: [mlDsaKey, { ...rsaKeys[0], kid: 'rsa' }] });
 
     const verifier = new JwksVerifier({ issuer: ISSUER, jwksUri: JWKS_URI });
     const token = await new SignJWT(validClaims())
