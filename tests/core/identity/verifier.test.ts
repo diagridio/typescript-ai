@@ -9,6 +9,9 @@
  * stops the classic JWT bypass.
  */
 
+import { randomBytes } from 'node:crypto';
+
+import { SignJWT } from 'jose';
 import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -940,5 +943,54 @@ describe('empty coordinates fall through to discovery', () => {
     // `new URL('')` throws, so an empty `jwks_uri` taken at face value turns
     // every request into a 503.
     expect(coordinates.jwksUri).toBe(`${DISCOVERED_ISSUER}/jwks.json`);
+  });
+});
+
+describe('a key set holding a key type the verifier does not know', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('still verifies an RS256 token when the set also holds an ML-DSA key', async () => {
+    // Issuers are expected to publish post-quantum ML-DSA keys (`kty: AKP`)
+    // next to their RSA and EC keys. A JWKS library that rejects the set at
+    // the first unknown key would fail every token, RS256 ones included. jose
+    // skips such keys today; this pins that, so an upgrade that changes it
+    // fails here rather than at a customer. The set arrives over the stubbed
+    // `fetch`, so jose's own key-set handling runs.
+    const { keys: rsaKeys } = await jwksBody(keys.publicKey);
+    const mlDsaKey = {
+      kty: 'AKP',
+      alg: 'ML-DSA-44',
+      kid: 'ml-dsa',
+      use: 'sig',
+      // An ML-DSA-44 public key is 1312 bytes (FIPS 204). The bytes are
+      // arbitrary: nothing may try to use this key.
+      pub: randomBytes(1312).toString('base64url'),
+    };
+    // The unknown key comes first, so a library that stops at it never
+    // reaches the RSA key.
+    const keySet = { keys: [mlDsaKey, { ...rsaKeys[0], kid: 'rsa' }] };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL) =>
+        String(input) === JWKS_URI
+          ? Promise.resolve({
+              status: 200,
+              ok: true,
+              json: () => Promise.resolve(keySet),
+            } as Response)
+          : Promise.reject(new Error(`unexpected fetch of ${String(input)}`))
+      )
+    );
+
+    const verifier = new JwksVerifier({ issuer: ISSUER, jwksUri: JWKS_URI });
+    const token = await new SignJWT(validClaims())
+      .setProtectedHeader({ alg: 'RS256', kid: 'rsa' })
+      .sign(keys.privateKey);
+
+    await expect(verifier.verify(token)).resolves.toMatchObject({
+      sub: 'alice@example.com',
+    });
   });
 });
