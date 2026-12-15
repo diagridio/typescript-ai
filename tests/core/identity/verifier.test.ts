@@ -9,6 +9,9 @@
  * stops the classic JWT bypass.
  */
 
+import { randomBytes } from 'node:crypto';
+
+import { SignJWT } from 'jose';
 import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -79,6 +82,25 @@ function verifierFor(
 /** Every URL a stubbed `fetch` was asked for. */
 function probedUrls(spy: { mock: { calls: unknown[][] } }): string[] {
   return spy.mock.calls.map((call) => String(call[0]));
+}
+
+/**
+ * Stub `fetch` to serve `keySet` at `JWKS_URI` and refuse anything else, so
+ * jose's own remote key-set handling runs against it.
+ */
+function serveKeySet(keySet: unknown): void {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: string | URL) =>
+      String(input) === JWKS_URI
+        ? Promise.resolve({
+            status: 200,
+            ok: true,
+            json: () => Promise.resolve(keySet),
+          } as Response)
+        : Promise.reject(new Error(`unexpected fetch of ${String(input)}`))
+    )
+  );
 }
 
 /** The `process.emitWarning` type a failed JWKS warm-up carries. */
@@ -748,19 +770,7 @@ describe('buildVerifier', () => {
     // without a trailing slash — and the verifier was pinned with one. The
     // JWKS arrives over the stubbed `fetch` rather than an injected resolver,
     // so the URI the trim derived has to be the one that gets fetched too.
-    const keySet = await jwksBody(keys.publicKey);
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: string | URL) =>
-        String(input) === JWKS_URI
-          ? Promise.resolve({
-              status: 200,
-              ok: true,
-              json: () => Promise.resolve(keySet),
-            } as Response)
-          : Promise.reject(new Error(`unexpected fetch of ${String(input)}`))
-      )
-    );
+    serveKeySet(await jwksBody(keys.publicKey));
 
     const verifier = await buildVerifier({ issuer: `${ISSUER}/` });
     const token = await signToken(keys.privateKey, validClaims());
@@ -940,5 +950,43 @@ describe('empty coordinates fall through to discovery', () => {
     // `new URL('')` throws, so an empty `jwks_uri` taken at face value turns
     // every request into a 503.
     expect(coordinates.jwksUri).toBe(`${DISCOVERED_ISSUER}/jwks.json`);
+  });
+});
+
+describe('a key set that also holds a key the verifier will not use', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('still verifies an RS256 token when the set also holds an ML-DSA key', async () => {
+    // Issuers are expected to publish post-quantum ML-DSA keys (`kty: AKP`)
+    // next to their RSA and EC keys. The token's `RS256` alg (which implies
+    // `kty: RSA`) and its `kid` should rule the ML-DSA key out before anything
+    // tries to import it. This pins that jose still accepts the set as a whole
+    // and picks the RSA key, whether or not the installed jose knows `AKP`, so
+    // an upgrade that changes it fails here rather than at a customer. The set
+    // arrives over the stubbed `fetch`, so jose's own key-set handling runs.
+    const { keys: rsaKeys } = await jwksBody(keys.publicKey);
+    const mlDsaKey = {
+      kty: 'AKP',
+      alg: 'ML-DSA-44',
+      kid: 'ml-dsa',
+      use: 'sig',
+      // An ML-DSA-44 public key is 1312 bytes (FIPS 204). The bytes are
+      // arbitrary: nothing may try to use this key.
+      pub: randomBytes(1312).toString('base64url'),
+    };
+    // The ML-DSA key comes first, so a library that rejects the set at it,
+    // or picks it, never reaches the RSA key.
+    serveKeySet({ keys: [mlDsaKey, { ...rsaKeys[0], kid: 'rsa' }] });
+
+    const verifier = new JwksVerifier({ issuer: ISSUER, jwksUri: JWKS_URI });
+    const token = await new SignJWT(validClaims())
+      .setProtectedHeader({ alg: 'RS256', kid: 'rsa' })
+      .sign(keys.privateKey);
+
+    await expect(verifier.verify(token)).resolves.toMatchObject({
+      sub: 'alice@example.com',
+    });
   });
 });
