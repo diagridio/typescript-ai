@@ -6,9 +6,11 @@
   "references": [
     { "path": "./packages/core" },
     { "path": "./packages/mastra" },
+    { "path": "./packages/vercel-ai" },
     { "path": "./packages/n8n" },
     { "path": "./examples/identity" },
     { "path": "./examples/mastra" },
+    { "path": "./examples/vercel-ai" },
     { "path": "./examples/n8n" },
     { "path": "./tests" }
   ]

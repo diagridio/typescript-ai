@@ -17,6 +17,7 @@
  */
 export const SupportedFrameworks = {
   MASTRA: 'Mastra',
+  VERCEL_AI: 'VercelAI',
 } as const;
 
 export type SupportedFramework =

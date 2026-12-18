@@ -66,6 +66,16 @@ interface AdapterSpec {
   readonly runner: string;
   /** The framework SDK this adapter wraps. Must be a peer dependency. */
   readonly frameworkPeer: string;
+  /**
+   * Whether the adapter calls the framework as a library.
+   *
+   * Mastra's agent carries its own `generate()`, so that adapter reads the
+   * object structurally and never imports the SDK. The AI SDK has no agent
+   * object: `generateText` is a free function, so the adapter has to import it.
+   * What matters for those adapters is the opposite check: the import is there
+   * and is *external* (resolved from the host's copy), never bundled.
+   */
+  readonly importsFramework?: boolean;
 }
 
 /**
@@ -80,6 +90,13 @@ const ADAPTERS: readonly AdapterSpec[] = [
     pkg: '@diagrid/agent-mastra',
     runner: 'DaprWorkflowAgentRunner',
     frameworkPeer: '@mastra/core',
+  },
+  {
+    dir: 'vercel-ai',
+    pkg: '@diagrid/agent-vercel-ai',
+    runner: 'DaprWorkflowAgentRunner',
+    frameworkPeer: 'ai',
+    importsFramework: true,
   },
 ];
 
@@ -596,10 +613,11 @@ describe.skipIf(!allDistsBuilt)('runtime import isolation', () => {
   it('every adapter can be imported into one process', () => {
     // Catches module-level conflicts between adapters: two frameworks fighting
     // over a global tracer provider, or two copies of a singleton registry.
+    // Indexed identifiers: a directory name such as `vercel-ai` is not one.
     const imports = ADAPTERS.map(
-      (a) =>
-        `const m${a.dir} = await import(${JSON.stringify(importSpecifier(distEntry(a.dir)))});` +
-        `if (!m${a.dir}[${JSON.stringify(a.runner)}]) throw new Error('missing ${a.runner}');`
+      (a, i) =>
+        `const m${i} = await import(${JSON.stringify(importSpecifier(distEntry(a.dir)))});` +
+        `if (!m${i}[${JSON.stringify(a.runner)}]) throw new Error('missing ${a.runner}');`
     ).join('\n');
 
     const script = `
@@ -641,7 +659,7 @@ describe.skipIf(!allDistsBuilt)('runtime import isolation', () => {
     }
   );
 
-  it.each(ADAPTERS)(
+  it.each(ADAPTERS.filter((a) => !a.importsFramework))(
     '$pkg never imports $frameworkPeer at runtime',
     (adapter) => {
       // The stronger invariant, and the reason the mapper duck-types instead of
@@ -653,6 +671,23 @@ describe.skipIf(!allDistsBuilt)('runtime import isolation', () => {
           importsPkg(path, adapter.frameworkPeer),
           `${path} imports ${adapter.frameworkPeer} — read the agent structurally instead`
         ).toBe(false);
+      }
+    }
+  );
+
+  it.each(ADAPTERS.filter((a) => a.importsFramework))(
+    '$pkg imports $frameworkPeer from the host rather than inlining it',
+    (adapter) => {
+      // The mirror of the check above, for an adapter that has to call the
+      // framework: the import must survive into the bundle as an import, which
+      // is what makes it the host's single copy instead of a second one.
+      for (const path of artefacts(adapter.dir).filter((p) =>
+        /\.c?js$/.test(p)
+      )) {
+        expect(
+          importsPkg(path, adapter.frameworkPeer),
+          `${path} does not import ${adapter.frameworkPeer} — it looks inlined`
+        ).toBe(true);
       }
     }
   );

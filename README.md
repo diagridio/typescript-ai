@@ -174,10 +174,14 @@ packages/core      @diagrid/agent-core    shared runtime: the durable agent
 packages/mastra    @diagrid/agent-mastra  the Mastra adapter
 packages/n8n       @diagrid/n8n           durable n8n workflow node runs,
                                           attached via --require
+packages/vercel-ai @diagrid/agent-vercel-ai  the Vercel AI SDK adapter
+                                          (prototype, not yet published)
 examples/mastra                           runnable Mastra scripts, type-checked
                                           in CI
 examples/n8n                              n8n crash-recovery and regression
                                           scripts
+examples/vercel-ai                        Vercel AI SDK scripts, type-checked
+                                          in CI
 tests/             mirrors the source tree; `tests/guards/` holds the two
                    invariants CI enforces directly
 ```

@@ -78,3 +78,6 @@ dev-*.yaml
 # Ad-hoc local scratch space
 tmp/
 scratch/
+
+# Example crash-recovery state
+.crash-state.json

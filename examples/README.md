@@ -7,10 +7,11 @@ install once from the root, and run any script directly.
 pnpm install
 ```
 
-| Framework                        | Directory                                               | What's inside                                                      |
-| -------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------ |
-| [Mastra](https://mastra.ai)      | [`mastra/`](mastra/) — [README](mastra/README.md)       | Agent inspection, simple agent, crash recovery, retry              |
-| [Express](https://expressjs.com) | [`identity/`](identity/) — [README](identity/README.md) | Verified callers: inbound token verification, outbound propagation |
+| Framework                           | Directory                                                  | What's inside                                                      |
+| ----------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| [Mastra](https://mastra.ai)         | [`mastra/`](mastra/) — [README](mastra/README.md)          | Agent inspection, simple agent, crash recovery, retry              |
+| [Vercel AI SDK](https://ai-sdk.dev) | [`vercel-ai/`](vercel-ai/) — [README](vercel-ai/README.md) | Simple agent, crash recovery                                       |
+| [Express](https://expressjs.com)    | [`identity/`](identity/) — [README](identity/README.md)    | Verified callers: inbound token verification, outbound propagation |
 
 Adding an adapter? Add an `examples/<framework>/` directory alongside it. The
 examples are pnpm workspace members and are type-checked by `pnpm typecheck`, so

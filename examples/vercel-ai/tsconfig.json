@@ -1,0 +1,12 @@
+{
+  // Type-checked by the workspace `tsc --build`, so the example breaks the
+  // moment the adapter's public API drifts. Inherits the strict options.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../../.tsbuild/example-vercel-ai",
+    "tsBuildInfoFile": "../../.tsbuild/example-vercel-ai.tsbuildinfo"
+  },
+  "include": ["*.ts"],
+  "references": [{ "path": "../../packages/vercel-ai" }]
+}

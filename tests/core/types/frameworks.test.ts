@@ -19,6 +19,7 @@ describe('SupportedFrameworks', () => {
 
   it('narrows a known framework label', () => {
     expect(isSupportedFramework('Mastra')).toBe(true);
+    expect(isSupportedFramework('VercelAI')).toBe(true);
     expect(isSupportedFramework('LangGraph')).toBe(false);
     expect(isSupportedFramework('')).toBe(false);
   });
