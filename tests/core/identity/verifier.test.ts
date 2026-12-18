@@ -11,7 +11,13 @@
 
 import { randomBytes } from 'node:crypto';
 
-import { SignJWT, exportJWK, generateKeyPair, jwtVerify } from 'jose';
+import {
+  SignJWT,
+  exportJWK,
+  generateKeyPair,
+  importJWK,
+  jwtVerify,
+} from 'jose';
 import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -1011,15 +1017,26 @@ describe('the algorithm a token may use is the one its key fits', () => {
   let p256: Keypair;
   let p384: Keypair;
   let p521: Keypair;
+  /**
+   * The `rsa` key's private half, imported once per other RSA algorithm: a
+   * WebCrypto key signs with the one algorithm and hash it was made for, so
+   * RS384/RS512/PS384/PS512 each need their own handle on the same key.
+   */
+  const rsaAs = new Map<string, Keypair>();
 
   beforeAll(async () => {
     [rsa, rsaPss, p256, p384, p521] = await Promise.all([
-      generateKeyPair('RS256'),
+      generateKeyPair('RS256', { extractable: true }),
       generateKeyPair('PS256'),
       generateKeyPair('ES256'),
       generateKeyPair('ES384'),
       generateKeyPair('ES512'),
     ]);
+    const privateJwk = await exportJWK(rsa.privateKey);
+    for (const alg of ['RS384', 'RS512', 'PS384', 'PS512']) {
+      const privateKey = (await importJWK(privateJwk, alg)) as CryptoKey;
+      rsaAs.set(alg, { privateKey, publicKey: rsa.publicKey });
+    }
   });
 
   afterEach(() => {
@@ -1063,7 +1080,11 @@ describe('the algorithm a token may use is the one its key fits', () => {
 
   const accepted: ReadonlyArray<[string, string, () => Keypair]> = [
     ['RS256', 'rsa', () => rsa],
+    ['RS384', 'rsa', () => rsaAs.get('RS384')!],
+    ['RS512', 'rsa', () => rsaAs.get('RS512')!],
     ['PS256', 'rsa-pss', () => rsaPss],
+    ['PS384', 'rsa', () => rsaAs.get('PS384')!],
+    ['PS512', 'rsa', () => rsaAs.get('PS512')!],
     ['ES256', 'p256', () => p256],
     ['ES384', 'p384', () => p384],
     ['ES512', 'p521', () => p521],
