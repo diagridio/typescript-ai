@@ -5,18 +5,26 @@
  * JWKS-backed JWT verification for dp-Sentry-signed tokens.
  *
  * Every number and name below is the cross-SDK contract: 120s of clock skew, a
- * 300s JWKS cache, `RS256`/`ES256` only, `exp`/`iss`/`sub` required, and the
- * four-source coordinate discovery.
+ * 300s JWKS cache, RSA (`RS*`/`PS*`) and EC (`ES*`) signatures only,
+ * `exp`/`iss`/`sub` required, and the four-source coordinate discovery.
  *
  * `jose` does the crypto, and it refuses a token whose `alg` is outside
- * {@link ALLOWED_ALGORITHMS} before it looks at anything else — which is the
- * one check that stops the classic algorithm-confusion bypass.
+ * {@link ALLOWED_ALGORITHMS} before it looks at anything else. The verifier
+ * then narrows that to the algorithms that fit the key the token's `kid`
+ * names, and to that key's own `alg` when its JWK carries one — which together
+ * stop the classic algorithm-confusion bypass.
  */
 
 import { isIP } from 'node:net';
 
-import { createRemoteJWKSet, jwtVerify } from 'jose';
-import type { JWTVerifyGetKey, JWTVerifyOptions } from 'jose';
+import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
+import type {
+  CompactJWSHeaderParameters,
+  JSONWebKeySet,
+  JWK,
+  JWTVerifyGetKey,
+  JWTVerifyOptions,
+} from 'jose';
 
 import {
   IdentityNotConfiguredError,
@@ -32,8 +40,31 @@ export const CLOCK_SKEW_SECONDS = 120;
 /** How long a fetched JWKS stays fresh before it is re-fetched, in seconds. */
 export const JWKS_CACHE_LIFETIME_SECONDS = 300;
 
-/** The only signature algorithms a dp-Sentry token may be signed with. */
-export const ALLOWED_ALGORITHMS: readonly string[] = ['RS256', 'ES256'];
+/**
+ * The signature algorithms each kind of signing key may verify, and the one
+ * place that decides it.
+ *
+ * Keyed by {@link keyTypeOf}: the JWK `kty`, plus `/crv` for an EC key, because
+ * an EC curve fixes its algorithm outright. A key type that is not listed, an
+ * `OKP` or a symmetric `oct` key among them, verifies nothing.
+ */
+const ALGORITHMS_BY_KEY_TYPE: Readonly<Record<string, readonly string[]>> = {
+  RSA: ['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512'],
+  'EC/P-256': ['ES256'],
+  'EC/P-384': ['ES384'],
+  'EC/P-521': ['ES512'],
+};
+
+/**
+ * Every signature algorithm a dp-Sentry token may be signed with, for some key.
+ *
+ * Handed to `jose` so that `none`, `HS*` and anything unknown are refused before
+ * a key is even looked up. Which of these a given token may use is narrower:
+ * only those that fit the key its `kid` names, see {@link algorithmsForKey}.
+ */
+export const ALLOWED_ALGORITHMS: readonly string[] = [
+  ...new Set(Object.values(ALGORITHMS_BY_KEY_TYPE).flat()),
+];
 
 /** Claims every token must carry, whatever else it does or does not assert. */
 export const REQUIRED_CLAIMS: readonly string[] = ['exp', 'iss', 'sub'];
@@ -327,7 +358,11 @@ export class JwksVerifier implements TokenVerifier {
     };
 
     try {
-      const { payload } = await jwtVerify(rawToken, keys, options);
+      const { payload } = await jwtVerify(
+        rawToken,
+        keyFittingAlgorithm(keys),
+        options
+      );
       return payload;
     } catch (error: unknown) {
       throw toIdentityError(error);
@@ -347,6 +382,152 @@ export class JwksVerifier implements TokenVerifier {
     });
     return this.#keys;
   }
+}
+
+/** The algorithms a key of this `kty` (and, for EC, `crv`) may verify. */
+export function algorithmsForKey(key: {
+  readonly kty?: unknown;
+  readonly crv?: unknown;
+}): readonly string[] {
+  return ALGORITHMS_BY_KEY_TYPE[keyTypeOf(key)] ?? [];
+}
+
+/** The {@link ALGORITHMS_BY_KEY_TYPE} entry a key falls under. */
+function keyTypeOf(key: {
+  readonly kty?: unknown;
+  readonly crv?: unknown;
+}): string {
+  const kty = typeof key.kty === 'string' ? key.kty : '';
+  return kty === 'EC' ? `EC/${String(key.crv)}` : kty;
+}
+
+/** Node's names for the EC curves, as a `KeyObject` reports them. */
+const NODE_CURVE_NAMES: Readonly<Record<string, string>> = {
+  prime256v1: 'P-256',
+  secp384r1: 'P-384',
+  secp521r1: 'P-521',
+};
+
+/** The Web Crypto algorithm names an RSA signing key can carry. */
+const WEB_CRYPTO_RSA_NAMES: readonly string[] = [
+  'RSASSA-PKCS1-v1_5',
+  'RSA-PSS',
+];
+
+/**
+ * A resolved key, described the way a JWK would describe it.
+ *
+ * A resolver may hand back a Web Crypto key, a Node `KeyObject`, a JWK or raw
+ * secret bytes. Anything not recognisably RSA or EC comes back with no `kty`,
+ * which {@link algorithmsForKey} maps to no algorithms at all.
+ */
+function describeKey(key: unknown): { kty?: string; crv?: string } {
+  if (key instanceof Uint8Array || typeof key !== 'object' || key === null) {
+    return {};
+  }
+  const shape = key as {
+    kty?: unknown;
+    crv?: unknown;
+    algorithm?: { name?: unknown; namedCurve?: unknown };
+    asymmetricKeyType?: unknown;
+    asymmetricKeyDetails?: { namedCurve?: unknown };
+  };
+  if (typeof shape.kty === 'string') {
+    return {
+      kty: shape.kty,
+      ...(typeof shape.crv === 'string' ? { crv: shape.crv } : {}),
+    };
+  }
+  if (shape.algorithm) {
+    const { name, namedCurve } = shape.algorithm;
+    if (typeof name === 'string' && WEB_CRYPTO_RSA_NAMES.includes(name)) {
+      return { kty: 'RSA' };
+    }
+    if (name === 'ECDSA' && typeof namedCurve === 'string') {
+      return { kty: 'EC', crv: namedCurve };
+    }
+    return {};
+  }
+  if (
+    shape.asymmetricKeyType === 'rsa' ||
+    shape.asymmetricKeyType === 'rsa-pss'
+  ) {
+    return { kty: 'RSA' };
+  }
+  if (shape.asymmetricKeyType === 'ec') {
+    const curve = shape.asymmetricKeyDetails?.namedCurve;
+    return {
+      kty: 'EC',
+      crv: typeof curve === 'string' ? (NODE_CURVE_NAMES[curve] ?? curve) : '',
+    };
+  }
+  return {};
+}
+
+/** Refused, as `jose` refuses an `alg` outside the allowlist: a 401. */
+function algorithmNotAllowed(alg: unknown, why: string): Error {
+  return new errors.JOSEAlgNotAllowed(
+    `"alg" (Algorithm) Header Parameter value ${JSON.stringify(alg)} ${why}`
+  );
+}
+
+/** Whether `alg` fits `jwk`: its key type, and its own `alg` if it has one. */
+function fitsJwk(alg: unknown, jwk: JWK): boolean {
+  if (typeof alg !== 'string' || !algorithmsForKey(jwk).includes(alg)) {
+    return false;
+  }
+  return jwk.alg === undefined || jwk.alg === alg;
+}
+
+/**
+ * Refuse a token whose `alg` fits none of the keys its `kid` names.
+ *
+ * Only possible once a remote key set has been fetched, which is why it is
+ * consulted after the resolver ran. Without it, a token naming an RSA key
+ * under `ES256` would surface as "no matching key" — a 503 that blames the
+ * key set for what is the token's fault.
+ */
+function assertNamedKeyFits(
+  keys: JWTVerifyGetKey,
+  header: CompactJWSHeaderParameters
+): void {
+  const { kid, alg } = header;
+  if (typeof kid !== 'string') {
+    return;
+  }
+  const jwks = (keys as { jwks?: () => JSONWebKeySet | undefined }).jwks?.();
+  const named = jwks?.keys.filter((jwk) => jwk.kid === kid) ?? [];
+  if (named.length > 0 && !named.some((jwk) => fitsJwk(alg, jwk))) {
+    throw algorithmNotAllowed(alg, `does not fit the key "${kid}" names`);
+  }
+}
+
+/**
+ * Wrap `keys` so a token may only use an algorithm that fits its key.
+ *
+ * {@link ALLOWED_ALGORITHMS} is every algorithm *some* key may use; this is
+ * where it narrows to the ones *this* key may use, so an `ES256` header cannot
+ * borrow an RSA key, nor an `ES256` header a P-384 one.
+ */
+function keyFittingAlgorithm(keys: JWTVerifyGetKey): JWTVerifyGetKey {
+  return async (header, token) => {
+    let key: Awaited<ReturnType<JWTVerifyGetKey>>;
+    try {
+      key = await keys(header, token);
+    } catch (error: unknown) {
+      assertNamedKeyFits(keys, header);
+      throw error;
+    }
+    assertNamedKeyFits(keys, header);
+    const { alg } = header;
+    if (
+      typeof alg !== 'string' ||
+      !algorithmsForKey(describeKey(key)).includes(alg)
+    ) {
+      throw algorithmNotAllowed(alg, 'does not fit the resolved key');
+    }
+    return key;
+  };
 }
 
 /**

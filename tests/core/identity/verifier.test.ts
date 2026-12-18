@@ -11,7 +11,13 @@
 
 import { randomBytes } from 'node:crypto';
 
-import { SignJWT } from 'jose';
+import {
+  SignJWT,
+  exportJWK,
+  generateKeyPair,
+  importJWK,
+  jwtVerify,
+} from 'jose';
 import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -34,7 +40,10 @@ import {
 // `buildVerifier`, which hands back a verifier and exposes none of the three
 // values it settled — so the discovery cases reach it by path. Asserting the
 // resolved triple is what keeps those cases off a JWKS endpoint.
-import { resolveCoordinates } from '../../../packages/core/src/identity/verifier';
+import {
+  algorithmsForKey,
+  resolveCoordinates,
+} from '../../../packages/core/src/identity/verifier';
 
 import {
   epochSeconds,
@@ -147,7 +156,17 @@ describe('JwksVerifier contract constants', () => {
     // is a deliberate one.
     expect(CLOCK_SKEW_SECONDS).toBe(120);
     expect(JWKS_CACHE_LIFETIME_SECONDS).toBe(300);
-    expect(ALLOWED_ALGORITHMS).toEqual(['RS256', 'ES256']);
+    expect(ALLOWED_ALGORITHMS).toEqual([
+      'RS256',
+      'RS384',
+      'RS512',
+      'PS256',
+      'PS384',
+      'PS512',
+      'ES256',
+      'ES384',
+      'ES512',
+    ]);
     expect(REQUIRED_CLAIMS).toEqual(['exp', 'iss', 'sub']);
   });
 });
@@ -988,5 +1007,193 @@ describe('a key set that also holds a key the verifier will not use', () => {
     await expect(verifier.verify(token)).resolves.toMatchObject({
       sub: 'alice@example.com',
     });
+  });
+});
+
+describe('the algorithm a token may use is the one its key fits', () => {
+  /** One keypair per key kind the table needs, named by the `kid` it gets. */
+  let rsa: Keypair;
+  let rsaPss: Keypair;
+  let p256: Keypair;
+  let p384: Keypair;
+  let p521: Keypair;
+  /**
+   * The `rsa` key's private half, imported once per other RSA algorithm: a
+   * WebCrypto key signs with the one algorithm and hash it was made for, so
+   * RS384/RS512/PS384/PS512 each need their own handle on the same key.
+   */
+  const rsaAs = new Map<string, Keypair>();
+
+  beforeAll(async () => {
+    [rsa, rsaPss, p256, p384, p521] = await Promise.all([
+      generateKeyPair('RS256', { extractable: true }),
+      generateKeyPair('PS256'),
+      generateKeyPair('ES256'),
+      generateKeyPair('ES384'),
+      generateKeyPair('ES512'),
+    ]);
+    const privateJwk = await exportJWK(rsa.privateKey);
+    for (const alg of ['RS384', 'RS512', 'PS384', 'PS512']) {
+      const privateKey = (await importJWK(privateJwk, alg)) as CryptoKey;
+      rsaAs.set(alg, { privateKey, publicKey: rsa.publicKey });
+    }
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Serve every fixture key, none of them pinning an `alg`, by `kid`. */
+  async function serveFixtureKeys(): Promise<void> {
+    const entry = async (kid: string, pair: Keypair) => ({
+      ...(await exportJWK(pair.publicKey)),
+      kid,
+      use: 'sig',
+    });
+    serveKeySet({
+      keys: await Promise.all([
+        entry('rsa', rsa),
+        entry('rsa-pss', rsaPss),
+        entry('p256', p256),
+        entry('p384', p384),
+        entry('p521', p521),
+        // An RSA key whose JWK pins `RS256`: the PSS half of it is refused.
+        exportJWK(rsaPss.publicKey).then((jwk) => ({
+          ...jwk,
+          kid: 'rsa-pinned',
+          alg: 'RS256',
+          use: 'sig',
+        })),
+      ]),
+    });
+  }
+
+  function remoteVerifier(): JwksVerifier {
+    return new JwksVerifier({ issuer: ISSUER, jwksUri: JWKS_URI });
+  }
+
+  function sign(alg: string, kid: string, pair: Keypair): Promise<string> {
+    return new SignJWT(validClaims())
+      .setProtectedHeader({ alg, kid })
+      .sign(pair.privateKey);
+  }
+
+  const accepted: ReadonlyArray<[string, string, () => Keypair]> = [
+    ['RS256', 'rsa', () => rsa],
+    ['RS384', 'rsa', () => rsaAs.get('RS384')!],
+    ['RS512', 'rsa', () => rsaAs.get('RS512')!],
+    ['PS256', 'rsa-pss', () => rsaPss],
+    ['PS384', 'rsa', () => rsaAs.get('PS384')!],
+    ['PS512', 'rsa', () => rsaAs.get('PS512')!],
+    ['ES256', 'p256', () => p256],
+    ['ES384', 'p384', () => p384],
+    ['ES512', 'p521', () => p521],
+  ];
+
+  it.each(accepted)('accepts %s from the key "%s"', async (alg, kid, pair) => {
+    await serveFixtureKeys();
+    const token = await sign(alg, kid, pair());
+
+    await expect(remoteVerifier().verify(token)).resolves.toMatchObject({
+      sub: 'alice@example.com',
+    });
+  });
+
+  const refused: ReadonlyArray<[string, string, string, () => Keypair]> = [
+    ['an ES256 token naming an RSA key', 'ES256', 'rsa', () => p256],
+    ['an ES256 header on a P-384 key', 'ES256', 'p384', () => p256],
+    ['an ES384 header on a P-256 key', 'ES384', 'p256', () => p384],
+    [
+      'a PS256 token on a key pinned to RS256',
+      'PS256',
+      'rsa-pinned',
+      () => rsaPss,
+    ],
+  ];
+
+  it.each(refused)(
+    'refuses %s as an invalid token, not a key-set fault',
+    async (_case, alg, kid, pair) => {
+      await serveFixtureKeys();
+      const token = await sign(alg, kid, pair());
+
+      await expect(codeOf(remoteVerifier().verify(token))).resolves.toBe(
+        'oauth.invalid_token'
+      );
+    }
+  );
+
+  it('refuses alg:none, HS256 and an unknown alg before any key is used', async () => {
+    await serveFixtureKeys();
+    const encode = (value: object): string =>
+      Buffer.from(JSON.stringify(value)).toString('base64url');
+    const unknownAlg = `${encode({ alg: 'XS256', kid: 'rsa' })}.${encode(
+      validClaims()
+    )}.${randomBytes(32).toString('base64url')}`;
+
+    for (const token of [
+      unsecuredToken(validClaims()),
+      await signHs256Token(validClaims()),
+      unknownAlg,
+    ]) {
+      await expect(codeOf(remoteVerifier().verify(token))).resolves.toBe(
+        'oauth.invalid_token'
+      );
+    }
+  });
+
+  it('refuses a resolved key of the wrong type even from an injected resolver', async () => {
+    // No key set to consult, so the resolved key itself decides.
+    const verifier = new JwksVerifier({
+      issuer: ISSUER,
+      jwksUri: JWKS_URI,
+      keys: fixtureKeyResolver(p384.publicKey),
+    });
+    const token = await sign('ES256', 'p384', p256);
+
+    await expect(codeOf(verifier.verify(token))).resolves.toBe(
+      'oauth.invalid_token'
+    );
+  });
+
+  it('refuses an EdDSA token whatever key it names', async () => {
+    const ed = await generateKeyPair('EdDSA');
+    const verifier = new JwksVerifier({
+      issuer: ISSUER,
+      jwksUri: JWKS_URI,
+      keys: fixtureKeyResolver(ed.publicKey),
+    });
+    const token = await sign('EdDSA', 'ed', ed);
+
+    await expect(codeOf(verifier.verify(token))).resolves.toBe(
+      'oauth.invalid_token'
+    );
+  });
+
+  it('relies on jose, too, refusing a key whose type does not fit the alg', async () => {
+    // The layer underneath: with no narrowing of ours in the way, jose itself
+    // will not verify an ES256 signature with a P-384 key.
+    const token = await sign('ES256', 'p384', p256);
+
+    await expect(
+      jwtVerify(token, () => Promise.resolve(p384.publicKey))
+    ).rejects.toThrow(TypeError);
+  });
+
+  it('maps every key kind to its algorithms in one table', () => {
+    expect(algorithmsForKey({ kty: 'RSA' })).toEqual([
+      'RS256',
+      'RS384',
+      'RS512',
+      'PS256',
+      'PS384',
+      'PS512',
+    ]);
+    expect(algorithmsForKey({ kty: 'EC', crv: 'P-256' })).toEqual(['ES256']);
+    expect(algorithmsForKey({ kty: 'EC', crv: 'P-384' })).toEqual(['ES384']);
+    expect(algorithmsForKey({ kty: 'EC', crv: 'P-521' })).toEqual(['ES512']);
+    expect(algorithmsForKey({ kty: 'EC', crv: 'secp256k1' })).toEqual([]);
+    expect(algorithmsForKey({ kty: 'OKP', crv: 'Ed25519' })).toEqual([]);
+    expect(algorithmsForKey({ kty: 'oct' })).toEqual([]);
   });
 });
