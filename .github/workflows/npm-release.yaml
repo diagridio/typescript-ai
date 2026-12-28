@@ -377,7 +377,7 @@ jobs:
 
       - name: Create GitHub release
         if: ${{ !inputs.dry_run }}
-        uses: softprops/action-gh-release@v3.0.2
+        uses: softprops/action-gh-release@v3.1.0
         with:
           tag_name: v${{ inputs.version }}
           name: v${{ inputs.version }}
